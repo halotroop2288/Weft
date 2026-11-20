@@ -418,7 +418,6 @@ pub fn register(r: &mut Registry) {
                 .set_text(&BUBBLE, abi::particle::BUBBLE)
                 .tag("water")
         })
-        .renewable(2)
         .fog(0x050533, -8.0, 96.0)
         .persistent_overlay("", 0.1)
         .environment(
@@ -437,6 +436,7 @@ pub fn register(r: &mut Registry) {
         .flow_delay(30)
         .drop_off(2)
         .slope_find(2)
+        .density(10000)
         .heat(1300)
         .fog(0x991A00, 0.25, 1.0)
         .persistent_overlay("", 0.1)
