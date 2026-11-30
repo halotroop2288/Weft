@@ -1630,7 +1630,7 @@ pub(crate) fn contact_box(area: Aabb, local: Aabb, place: Transform) -> bool {
 }
 
 /// The liquid layers in a cell, ordered from top to bottom.
-fn liquid_layers(c: &Content, block: &impl Cells, at: IVec3) -> Vec<(u32, u16, f64, f64)> {
+fn liquid_layers(c: &Content, block: &(impl Cells + ?Sized), at: IVec3) -> Vec<(u32, u16, f64, f64)> {
     let Some((main, layout)) = block.cell(at) else { return Vec::new() };
     let fluids: Vec<_> = layout
         .residents(main)
