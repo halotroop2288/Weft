@@ -1629,10 +1629,35 @@ pub(crate) fn contact_box(area: Aabb, local: Aabb, place: Transform) -> bool {
         && (place.rotation() == DQuat::IDENTITY || convex_contact(Solid::Box(local), place, Solid::Box(area), DVec3::ZERO).is_some())
 }
 
-/// Which liquid a point is under, its surface considered: water in a block only fills it up to
-/// its level, unless more of the same is on top.
+/// The liquid layers in a cell, ordered from top to bottom.
+fn liquid_layers(c: &Content, block: &impl Cells, at: IVec3) -> Vec<(u32, u16, f64, f64)> {
+    let Some((main, layout)) = block.cell(at) else { return Vec::new() };
+    let fluids: Vec<_> = layout
+        .residents(main)
+        .filter_map(|part| {
+            let id = c.states[part.state as usize].liquid?;
+            let offset = part.state - c.liquids[id as usize].first_state;
+            let amount = if offset == 0 || offset >= 8 { 8 } else { 8 - offset };
+            Some((part.state, id, amount))
+        })
+        .collect();
+    let mut layers = Vec::with_capacity(fluids.len());
+    for (i, &(state, id, amount)) in fluids.iter().enumerate() {
+        let below: u32 = fluids.iter().skip(i + 1).map(|(_, _, amount)| *amount).sum();
+        let bottom = at.y as f64 + below as f64 / 9.0;
+        let top = at.y as f64 + (below + amount) as f64 / 9.0;
+        layers.push((state, id, bottom, top));
+    }
+    layers
+}
+
 pub fn liquid_at(c: &Content, block: &impl Cells, p: DVec3) -> Option<u16> {
-    find_liquid(block, p, |cells, point| local_liquid(c, cells, point)).and_then(|state| c.states[state as usize].liquid)
+    let at = p.floor().as_ivec3();
+    block.liquid_block_at(c, p)?;
+    liquid_layers(c, block, at)
+        .into_iter()
+        .find(|&(_, _, bottom, top)| p.y > bottom && p.y <= top)
+        .map(|(_, id, _, _)| id)
 }
 
 pub(crate) fn body_liquid_at(c: &Content, blocks: &dyn Blocks, place: Transform, point: DVec3) -> Option<u16> {
@@ -1659,13 +1684,22 @@ fn find_liquid(block: &impl Cells, p: DVec3, mut sample: impl FnMut(&dyn Cells, 
 }
 
 fn local_liquid(c: &Content, cells: &dyn Cells, p: DVec3) -> Option<u32> {
-    let state = cells.liquid_block_at(c, p)?;
-    let (_, surface) = surface_of(c, cells, p.floor().as_ivec3(), state)?;
-    (p.y <= surface).then_some(state)
+    let at = p.floor().as_ivec3();
+    liquid_layers(c, cells, at)
+        .into_iter()
+        .find(|&(_, _, bottom, top)| p.y > bottom && p.y <= top)
+        .map(|(state, _, _, _)| state)
 }
 
 pub fn liquid_surface(c: &Content, block: &impl Cells, at: IVec3) -> Option<(u16, f64)> {
-    surface_of(c, block, at, block.liquid(c, at)?)
+    let (_, liquid, _, mut surface) = *liquid_layers(c, block, at).first()?;
+    let covered = block
+        .liquid(c, at + IVec3::Y)
+        .is_some_and(|state| c.states[state as usize].liquid == Some(liquid));
+    if covered {
+        surface = at.y as f64 + 1.0;
+    }
+    Some((liquid, surface))
 }
 
 pub(crate) fn liquid_walls(c: &Content, cells: &(impl Cells + ?Sized), at: IVec3) -> Option<u8> {
@@ -1719,16 +1753,6 @@ fn current_in_space(c: &Content, cells: &dyn Cells, at: IVec3, state: u32) -> DV
         }
     }
     flow.normalize_or_zero()
-}
-
-fn surface_of(c: &Content, block: &(impl Cells + ?Sized), at: IVec3, state: u32) -> Option<(u16, f64)> {
-    let st = &c.states[state as usize];
-    let liquid = st.liquid?;
-    let covered = block
-        .liquid(c, at + IVec3::Y)
-        .is_some_and(|s| c.states[s as usize].liquid == Some(liquid));
-    let surface = if covered { 1.0 } else { (8.0 - st.level as f64) / 9.0 };
-    Some((liquid, at.y as f64 + surface))
 }
 
 /// How a walker moves itself this tick, in blocks per tick like vanilla.
